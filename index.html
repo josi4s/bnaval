@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Batalla Naval</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    min-height: 100vh; padding: 20px 10px 40px; text-align: center;
+    font-family: "Segoe UI", system-ui, sans-serif; color: #e3f4ff;
+    background: radial-gradient(circle at 50% 0, #12466b, #061524 70%) fixed;
+  }
+  h1 { font-size: clamp(1.8rem, 6vw, 2.8rem); letter-spacing: .15em; }
+  h2 { font-size: 1rem; margin-bottom: 8px; color: #8fd3ff; letter-spacing: .08em; }
+  .oculto { display: none !important; }
+  .panel {
+    max-width: 420px; margin: 24px auto; padding: 22px; border-radius: 16px;
+    background: #0b2338e6; border: 1px solid #2a6a96;
+  }
+  button, input {
+    font: inherit; border-radius: 8px; padding: 10px 18px; border: 1px solid #3c89bd;
+  }
+  button { background: #1672b0; color: #fff; cursor: pointer; font-weight: 600; margin: 4px; }
+  button:hover:not(:disabled) { background: #1e8bd3; }
+  button:disabled { opacity: .4; cursor: default; }
+  input { width: 170px; text-align: center; text-transform: uppercase; letter-spacing: .25em; background: #06192a; color: #fff; }
+  #codigo { font-size: 2.6rem; font-weight: 700; letter-spacing: .3em; color: #ffd166; margin: 8px 0; }
+  #estado {
+    max-width: 700px; margin: 16px auto; padding: 12px; border-radius: 10px;
+    background: #0b2338; border: 1px solid #2a6a96; font-weight: 600;
+  }
+  #estado.mio { border-color: #ffd166; color: #ffd166; }
+  .tableros { display: flex; flex-wrap: wrap; gap: 28px; justify-content: center; }
+  .tablero {
+    display: grid; grid-template-columns: repeat(11, 1fr); gap: 2px;
+    width: min(92vw, 420px); user-select: none;
+  }
+  .etiqueta { display: flex; align-items: center; justify-content: center; font-size: .75rem; color: #8fb8d6; }
+  .celda {
+    aspect-ratio: 1; border-radius: 4px; background: #0e3a5c; border: 1px solid #1d5a86;
+    display: flex; align-items: center; justify-content: center; font-weight: 700; padding: 0; margin: 0;
+  }
+  button.celda { background: #0e3a5c; }
+  .celda.activa { cursor: crosshair; }
+  .celda.activa:hover { background: #2a7cb5; }
+  .celda.barco, button.celda.barco { background: #8395a3; border-color: #b9c9d4; }
+  .celda.fallo, button.celda.fallo { background: #164b70; color: #bfe6ff; }
+  .celda.fallo::after { content: "•"; }
+  .celda.tocado, button.celda.tocado { background: #e8701a; }
+  .celda.tocado::after { content: "✕"; }
+  .celda.hundido, button.celda.hundido { background: #b3202c; border-color: #ff7b85; }
+  .celda.hundido::after { content: "✕"; }
+  button.celda:disabled { opacity: 1; }
+  .celda.vista-ok, button.celda.vista-ok { background: #2f9e6a; }
+  .celda.vista-mal, button.celda.vista-mal { background: #a33; }
+  ul { list-style: none; margin-top: 10px; font-size: .9rem; line-height: 1.6; }
+  li.caido { text-decoration: line-through; color: #ff7b85; }
+  #controles { margin-bottom: 14px; }
+  #registro { max-width: 420px; margin: 18px auto 0; font-size: .9rem; color: #a9cbe3; }
+  .nota { font-size: .85rem; color: #8fb8d6; margin-top: 10px; }
+</style>
+</head>
+<body>
+
+<h1>⚓ BATALLA NAVAL</h1>
+
+<section id="inicio" class="panel">
+  <button id="btnCrear">Crear sala</button>
+  <p class="nota">o entra a la sala de un amigo</p>
+  <input id="entrada" maxlength="5" placeholder="CÓDIGO" autocomplete="off">
+  <button id="btnUnirse">Unirme</button>
+  <p id="aviso" class="nota" role="alert"></p>
+</section>
+
+<section id="espera" class="panel oculto">
+  <p>Comparte este código con tu amigo:</p>
+  <div id="codigo"></div>
+  <button id="btnCopiar">Copiar código</button>
+  <p class="nota">Deja esta pestaña abierta: tu navegador es el servidor de la partida.</p>
+</section>
+
+<main id="juego" class="oculto">
+  <div id="estado" role="status"></div>
+  <div id="controles">
+    <button id="btnGirar">Girar (R): horizontal</button>
+    <button id="btnAzar">Colocar al azar</button>
+    <button id="btnBorrar">Borrar</button>
+    <button id="btnListo" disabled>¡Listo!</button>
+  </div>
+  <button id="btnRevancha" class="oculto">Jugar revancha</button>
+  <div class="tableros">
+    <div>
+      <h2>TU FLOTA</h2>
+      <div id="propio" class="tablero"></div>
+      <ul id="listaPropia"></ul>
+    </div>
+    <div id="zonaEnemiga" class="oculto">
+      <h2>AGUAS ENEMIGAS</h2>
+      <div id="enemigo" class="tablero"></div>
+      <ul id="listaEnemiga"></ul>
+    </div>
+  </div>
+  <div id="registro"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+"use strict";
+
+const BARCOS = [
+  { nombre: "Portaaviones", largo: 5 },
+  { nombre: "Acorazado",    largo: 4 },
+  { nombre: "Destructor",   largo: 3 },
+  { nombre: "Submarino",    largo: 3 },
+  { nombre: "Patrullero",   largo: 2 }
+];
+const FILAS = "ABCDEFGHIJ";
+const PREFIJO = "batalla-naval-sala-";
+const $ = id => document.getElementById(id);
+
+/* ---------- Utilidades ---------- */
+const coord = (f, c) => FILAS[f] + (c + 1);
+
+// Casillas que ocuparía un barco; null si se sale del tablero
+function casillas(f, c, largo, horizontal) {
+  if (horizontal ? c + largo > 10 : f + largo > 10) return null;
+  return Array.from({ length: largo }, (_, i) =>
+    horizontal ? coord(f, c + i) : coord(f + i, c));
+}
+
+function flotaAleatoria() {
+  const flota = [];
+  for (const { largo } of BARCOS) {
+    let celdas;
+    do {
+      celdas = casillas(Math.floor(Math.random() * 10), Math.floor(Math.random() * 10),
+                        largo, Math.random() < 0.5);
+    } while (!celdas || celdas.some(x => flota.flat().includes(x)));
+    flota.push(celdas);
+  }
+  return flota;
+}
+
+// El servidor comprueba que la flota recibida sea legal
+function flotaValida(flota) {
+  if (!Array.isArray(flota) || flota.length !== BARCOS.length) return false;
+  const usadas = new Set();
+  return flota.every((barco, i) => {
+    if (!Array.isArray(barco) || barco.length !== BARCOS[i].largo) return false;
+    if (!barco.every(x => /^[A-J](10|[1-9])$/.test(x))) return false;
+    const f = FILAS.indexOf(barco[0][0]), c = Number(barco[0].slice(1)) - 1;
+    const recta = [true, false].some(h =>
+      String(casillas(f, c, barco.length, h)) === String(barco));
+    return recta && barco.every(x => !usadas.has(x) && usadas.add(x));
+  });
+}
+
+/* =====================================================
+   SERVIDOR (solo funciona en quien crea la sala)
+   Jugador 0 = anfitrión, jugador 1 = invitado
+   ===================================================== */
+const servidor = {
+  conexion: null,
+  reiniciar() {
+    this.flotas = [null, null];
+    this.disparos = [new Set(), new Set()];
+    this.turno = 0;
+    this.fase = "colocando";
+    this.revancha = [false, false];
+  },
+  enviar(i, datos) {
+    if (i === 0) recibir(datos);
+    else if (this.conexion?.open) this.conexion.send(datos);
+  },
+  todos(datos) { this.enviar(0, datos); this.enviar(1, datos); },
+
+  procesar(j, d) {
+    if (!d || typeof d !== "object") return;
+
+    if (d.tipo === "flota" && this.fase === "colocando" && flotaValida(d.flota)) {
+      this.flotas[j] = d.flota;
+      if (this.flotas[0] && this.flotas[1]) {
+        this.fase = "jugando";
+        this.todos({ tipo: "inicio", turno: this.turno });
+      }
+    }
+
+    if (d.tipo === "disparo" && this.fase === "jugando" && this.turno === j) {
+      const c = String(d.coordenada);
+      if (!/^[A-J](10|[1-9])$/.test(c) || this.disparos[j].has(c)) return;
+      this.disparos[j].add(c);
+
+      const rival = 1 - j;
+      const flota = this.flotas[rival];
+      const tocado = b => b.every(x => this.disparos[j].has(x));
+      const indice = flota.findIndex(b => b.includes(c));
+      const hundido = indice >= 0 && tocado(flota[indice])
+        ? { indice, celdas: flota[indice] } : null;
+      const victoria = flota.every(tocado);
+
+      if (victoria) this.fase = "fin";
+      else this.turno = rival;
+
+      const base = { tipo: "resultado", coordenada: c, acierto: indice >= 0,
+                     hundido, victoria, atacante: j, turno: this.turno };
+      // Al final cada uno ve los barcos del otro
+      [0, 1].forEach(i => this.enviar(i,
+        victoria ? { ...base, flotaRival: this.flotas[1 - i] } : base));
+    }
+
+    if (d.tipo === "revancha" && this.fase === "fin") {
+      this.revancha[j] = true;
+      if (this.revancha[0] && this.revancha[1]) {
+        const empieza = 1 - this.turno;   // empieza quien perdió
+        this.reiniciar();
+        this.turno = empieza;
+        this.todos({ tipo: "nueva" });
+      }
+    }
+  }
+};
+
+/* =====================================================
+   JUGADOR (interfaz)
+   ===================================================== */
+let peer = null, soyAnfitrion = false, yo = 0, conexionServidor = null;
+let flota = [], horizontal = true, fase = "colocando", miTurno = false, esperandoRespuesta = false;
+let celdasPropias = {}, celdasEnemigas = {};
+
+function alServidor(datos) {
+  if (soyAnfitrion) servidor.procesar(0, datos);
+  else if (conexionServidor?.open) conexionServidor.send(datos);
+}
+
+function crearTablero(contenedor, alPulsar) {
+  const celdas = {};
+  contenedor.innerHTML = "";
+  const etiqueta = t => {
+    const e = document.createElement("div");
+    e.className = "etiqueta"; e.textContent = t; contenedor.appendChild(e);
+  };
+  etiqueta("");
+  for (let c = 1; c <= 10; c++) etiqueta(c);
+  for (let f = 0; f < 10; f++) {
+    etiqueta(FILAS[f]);
+    for (let c = 0; c < 10; c++) {
+      const b = document.createElement("button");
+      b.className = "celda";
+      b.setAttribute("aria-label", coord(f, c));
+      b.onclick = () => alPulsar(f, c);
+      b.onmouseenter = () => vistaPrevia(contenedor, f, c);
+      b.onmouseleave = limpiarVista;
+      contenedor.appendChild(b);
+      celdas[coord(f, c)] = b;
+    }
+  }
+  return celdas;
+}
+
+function vistaPrevia(contenedor, f, c) {
+  limpiarVista();
+  if (contenedor.id !== "propio" || fase !== "colocando" || flota.length >= BARCOS.length) return;
+  const largo = BARCOS[flota.length].largo;
+  const celdas = casillas(f, c, largo, horizontal);
+  const valida = celdas && !celdas.some(x => flota.flat().includes(x));
+  (celdas || [coord(f, c)]).forEach(x =>
+    celdasPropias[x].classList.add(valida ? "vista-ok" : "vista-mal"));
+}
+function limpiarVista() {
+  Object.values(celdasPropias).forEach(b => b.classList.remove("vista-ok", "vista-mal"));
+}
+
+function colocar(f, c) {
+  if (fase !== "colocando" || flota.length >= BARCOS.length) return;
+  const celdas = casillas(f, c, BARCOS[flota.length].largo, horizontal);
+  if (!celdas || celdas.some(x => flota.flat().includes(x))) return;
+  flota.push(celdas);
+  limpiarVista();
+  pintarColocacion();
+}
+
+function pintarColocacion() {
+  Object.entries(celdasPropias).forEach(([x, b]) =>
+    b.classList.toggle("barco", flota.flat().includes(x)));
+  const completa = flota.length === BARCOS.length;
+  $("btnListo").disabled = !completa;
+  if (fase === "colocando") estado(completa
+    ? "Flota completa. Pulsa «¡Listo!»"
+    : `Coloca tu ${BARCOS[flota.length].nombre} (${BARCOS[flota.length].largo} casillas)`);
+}
+
+function disparar(f, c) {
+  const x = coord(f, c), b = celdasEnemigas[x];
+  if (fase !== "jugando" || !miTurno || esperandoRespuesta) return;
+  if (b.classList.contains("fallo") || b.classList.contains("tocado") || b.classList.contains("hundido")) return;
+  esperandoRespuesta = true;
+  alServidor({ tipo: "disparo", coordenada: x });
+}
+
+function estado(texto, resaltar = false) {
+  $("estado").textContent = texto;
+  $("estado").classList.toggle("mio", resaltar);
+}
+
+function pintarListas() {
+  for (const id of ["listaPropia", "listaEnemiga"]) {
+    $(id).innerHTML = BARCOS.map(b => `<li>${b.nombre} ${"▮".repeat(b.largo)}</li>`).join("");
+  }
+}
+
+function nuevaPartida() {
+  flota = []; fase = "colocando"; miTurno = false; esperandoRespuesta = false;
+  celdasPropias = crearTablero($("propio"), colocar);
+  celdasEnemigas = crearTablero($("enemigo"), disparar);
+  pintarListas();
+  $("registro").innerHTML = "";
+  $("inicio").classList.add("oculto");
+  $("espera").classList.add("oculto");
+  $("juego").classList.remove("oculto");
+  $("controles").classList.remove("oculto");
+  $("zonaEnemiga").classList.add("oculto");
+  $("btnRevancha").classList.add("oculto");
+  $("btnRevancha").disabled = false;
+  ["btnGirar", "btnAzar", "btnBorrar"].forEach(i => $(i).disabled = false);
+  pintarColocacion();
+}
+
+function actualizarTurno(prefijo = "") {
+  estado(prefijo + (miTurno ? "🎯 ¡Tu turno! Dispara en aguas enemigas."
+                            : "⏳ Turno del rival…"), miTurno);
+  Object.values(celdasEnemigas).forEach(b => b.classList.toggle("activa",
+    miTurno && !/fallo|tocado|hundido/.test(b.className)));
+}
+
+// Mensajes que llegan desde el servidor
+function recibir(d) {
+  if (d.tipo === "bienvenida" || d.tipo === "nueva") nuevaPartida();
+
+  if (d.tipo === "llena") volverAlInicio("Esa sala ya tiene dos jugadores.");
+
+  if (d.tipo === "inicio") {
+    fase = "jugando";
+    miTurno = d.turno === yo;
+    $("controles").classList.add("oculto");
+    $("zonaEnemiga").classList.remove("oculto");
+    actualizarTurno();
+  }
+
+  if (d.tipo === "resultado") {
+    const mio = d.atacante === yo;
+    const celdas = mio ? celdasEnemigas : celdasPropias;
+    celdas[d.coordenada].classList.add(d.acierto ? "tocado" : "fallo");
+    celdas[d.coordenada].classList.remove("activa");
+    let texto = d.acierto ? "¡Impacto!" : "Agua.";
+    if (d.hundido) {
+      d.hundido.celdas.forEach(x => {
+        celdas[x].classList.remove("tocado");
+        celdas[x].classList.add("hundido");
+      });
+      $(mio ? "listaEnemiga" : "listaPropia").children[d.hundido.indice].classList.add("caido");
+      texto = `¡${BARCOS[d.hundido.indice].nombre} hundido!`;
+    }
+    const linea = document.createElement("div");
+    linea.textContent = `${mio ? "Tú" : "Rival"} → ${d.coordenada}: ${texto}`;
+    $("registro").prepend(linea);
+    esperandoRespuesta = false;
+
+    if (d.victoria) {
+      fase = "fin";
+      d.flotaRival.flat().forEach(x => {
+        if (!/hundido|tocado/.test(celdasEnemigas[x].className)) celdasEnemigas[x].classList.add("barco");
+      });
+      Object.values(celdasEnemigas).forEach(b => b.classList.remove("activa"));
+      estado(mio ? "🏆 ¡VICTORIA! Hundiste toda la flota enemiga."
+                 : "💥 Derrota. El rival hundió tu flota.", mio);
+      $("btnRevancha").classList.remove("oculto");
+    } else {
+      miTurno = d.turno === yo;
+      actualizarTurno(`${d.coordenada}: ${texto} `);
+    }
+  }
+}
+
+/* ---------- Conexión ---------- */
+function volverAlInicio(mensaje) {
+  const anterior = peer;
+  peer = null; conexionServidor = null; servidor.conexion = null;
+  anterior?.destroy();
+  $("juego").classList.add("oculto");
+  $("espera").classList.add("oculto");
+  $("inicio").classList.remove("oculto");
+  $("aviso").textContent = mensaje;
+  $("btnCrear").disabled = $("btnUnirse").disabled = false;
+}
+
+function preparar() {
+  if (typeof Peer === "undefined") {
+    $("aviso").textContent = "No se pudo cargar el sistema de conexión. Revisa tu internet y recarga la página.";
+    return false;
+  }
+  $("aviso").textContent = "Conectando…";
+  $("btnCrear").disabled = $("btnUnirse").disabled = true;
+  return true;
+}
+
+function errorDeRed(e) {
+  if (e.type === "peer-unavailable") volverAlInicio("No existe una sala con ese código.");
+  else volverAlInicio("Error de conexión (" + e.type + "). Inténtalo de nuevo.");
+}
+
+function crearSala() {
+  if (!preparar()) return;
+  soyAnfitrion = true; yo = 0;
+  const letras = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const codigo = Array.from({ length: 5 }, () => letras[Math.floor(Math.random() * letras.length)]).join("");
+  const p = peer = new Peer(PREFIJO + codigo);
+
+  p.on("open", () => {
+    $("inicio").classList.add("oculto");
+    $("espera").classList.remove("oculto");
+    $("codigo").textContent = codigo;
+  });
+
+  p.on("connection", con => {
+    con.on("open", () => {
+      if (servidor.conexion) {
+        con.send({ tipo: "llena" });
+        setTimeout(() => con.close(), 500);
+        return;
+      }
+      servidor.conexion = con;
+      servidor.reiniciar();
+      con.on("data", d => { if (servidor.conexion === con) servidor.procesar(1, d); });
+      con.on("close", () => {
+        if (servidor.conexion !== con) return;
+        servidor.conexion = null;
+        $("juego").classList.add("oculto");
+        $("espera").classList.remove("oculto");
+      });
+      servidor.enviar(1, { tipo: "bienvenida" });
+      servidor.enviar(0, { tipo: "bienvenida" });
+    });
+  });
+
+  p.on("disconnected", () => { if (peer === p && !p.destroyed) p.reconnect(); });
+  p.on("error", e => {
+    if (peer !== p) return;
+    if (e.type === "unavailable-id") { volverAlInicio(""); crearSala(); }
+    else if (!servidor.conexion) errorDeRed(e);
+  });
+}
+
+function unirse() {
+  const codigo = $("entrada").value.trim().toUpperCase();
+  if (codigo.length !== 5) { $("aviso").textContent = "El código tiene 5 caracteres."; return; }
+  if (!preparar()) return;
+  soyAnfitrion = false; yo = 1;
+  const p = peer = new Peer();
+
+  p.on("open", () => {
+    const con = conexionServidor = p.connect(PREFIJO + codigo, { reliable: true });
+    con.on("data", d => { if (peer === p) recibir(d); });
+    con.on("close", () => { if (peer === p) volverAlInicio("El anfitrión cerró la partida."); });
+  });
+  p.on("error", e => {
+    if (peer !== p) return;
+    if (!conexionServidor?.open) errorDeRed(e);
+  });
+}
+
+/* ---------- Botones ---------- */
+$("btnCrear").onclick = crearSala;
+$("btnUnirse").onclick = unirse;
+$("entrada").onkeydown = e => { if (e.key === "Enter") unirse(); };
+$("btnCopiar").onclick = () => {
+  navigator.clipboard?.writeText($("codigo").textContent)
+    .then(() => $("btnCopiar").textContent = "¡Copiado!")
+    .catch(() => {});
+};
+function girar() {
+  horizontal = !horizontal;
+  $("btnGirar").textContent = "Girar (R): " + (horizontal ? "horizontal" : "vertical");
+  limpiarVista();
+}
+$("btnGirar").onclick = girar;
+document.addEventListener("keydown", e => {
+  if (e.key.toLowerCase() === "r" && e.target.tagName !== "INPUT" && fase === "colocando") girar();
+});
+$("btnAzar").onclick = () => { flota = flotaAleatoria(); pintarColocacion(); };
+$("btnBorrar").onclick = () => { flota = []; pintarColocacion(); };
+$("btnListo").onclick = () => {
+  if (flota.length !== BARCOS.length) return;
+  fase = "listo";
+  ["btnGirar", "btnAzar", "btnBorrar", "btnListo"].forEach(i => $(i).disabled = true);
+  estado("Esperando a que el rival coloque su flota…");
+  alServidor({ tipo: "flota", flota });
+};
+$("btnRevancha").onclick = () => {
+  $("btnRevancha").disabled = true;
+  estado("Esperando a que el rival acepte la revancha…");
+  alServidor({ tipo: "revancha" });
+};
+</script>
+</body>
+</html>
